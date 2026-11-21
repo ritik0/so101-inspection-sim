@@ -1,4 +1,7 @@
 import mujoco
+import time
+import mujoco.viewer
+
 model_path = "/home/ritik/mujoco_menagerie/robotstudio_so101/scene.xml"
 
 model = mujoco.MjModel.from_xml_path(model_path)
@@ -10,13 +13,18 @@ for i in range(6):
     print(f"Range of the {model.joint(i).name} is {model.jnt_range[i]}")
 
 data = mujoco.MjData(model)
-print(f"Initial positions:{data.qpos}")
+with mujoco.viewer.launch_passive(model, data) as viewer:
+    print(f"Initial positions:{data.qpos}")
 
-data.ctrl[0] = 0.5
-for i in range(500):
-    mujoco.mj_step(model, data)
-    if i % 50 == 0:
-        print(f"{data.time}")
-        print(f"{data.qpos[0]}")
+    data.ctrl[0] = 0.5
+    data.ctrl[1] = -0.3
+    for i in range(500):
+        mujoco.mj_step(model, data)
+        viewer.sync()
+        time.sleep(model.opt.timestep)
+        if i % 50 == 0:
+            print(f"{data.time}")
+            print(f"{data.qpos[0]}")
+            print(f"{data.qpos[1]}")
 
-print(f"Final positions:{data.qpos}")
+    print(f"Final positions:{data.qpos}")
