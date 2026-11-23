@@ -20,5 +20,24 @@
     <light pos="0 0 3.5" dir="0 0 -1" directional="true"/>
     <geom name="floor" size="0 0 0.05" pos="0 0 0" type="plane" material="groundplane"/>
     <camera name="top" pos=" 0 0 1.5" xyaxes=" 1 0 0 0 1 0" fovy="45"/>
+    
+    <geom name="worktable" type="box" pos="0.29 0 0.025" size="0.15 0.12 0.025" rgba="0.6 0.6 0.6 1"/>
+    
+    <geom name="good_bin_base" type="box" pos="0.2 -0.065 0.055" size="0.04 0.04 0.005" rgba="0.1 0.7 0.2 1"/>
+    <geom name="good_bin_wall_x" type="box" pos="0.235 -0.065 0.075" size="0.005 0.04 0.015" rgba="0.1 0.7 0.2 1"/>
+    <geom name="good_bin_wall_minus_x" type="box" pos="0.165 -0.065 0.075" size="0.005 0.04 0.015" rgba="0.1 0.7 0.2 1"/>
+    <geom name="good_bin_wall_y" type="box" pos="0.2 -0.03 0.075" size="0.03 0.005 0.015" rgba="0.1 0.7 0.2 1"/>
+    <geom name="good_bin_wall_minus_y" type="box" pos="0.2 -0.1 0.075" size="0.03 0.005 0.015" rgba="0.1 0.7 0.2 1"/>
+
+    <geom name="reject_bin_base" type="box" pos="0.2 0.065 0.055" size="0.04 0.04 0.005" rgba="0.8 0.15 0.15 1"/>
+    <geom name="reject_bin_wall_x" type="box" pos="0.235 0.065 0.075" size="0.005 0.04 0.015" rgba="0.8 0.15 0.15 1"/>
+    <geom name="reject_bin_wall_minus_x" type="box" pos="0.165 0.065 0.075" size="0.005 0.04 0.015" rgba="0.8 0.15 0.15 1"/>
+    <geom name="reject_bin_wall_y" type="box" pos="0.2 0.1 0.075" size="0.03 0.005 0.015" rgba="0.8 0.15 0.15 1"/>
+    <geom name="reject_bin_wall_minus_y" type="box" pos="0.2 0.03 0.075" size="0.03 0.005 0.015" rgba="0.8 0.15 0.15 1"/>
+
+    <body name="part_1" pos="0.33 0 0.12">
+      <freejoint/>
+      <geom name="part_1" type="box" size="0.015 0.015 0.015" rgba="0.2 0.4 0.9 1"/>
+    </body>
   </worldbody>
 </mujoco>
