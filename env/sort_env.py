@@ -1,6 +1,9 @@
 import mujoco
+import mujoco.viewer
 from sim.scene import generate_scene
 import numpy as np
+import json
+import matplotlib.pyplot as plt
 
 class SortEnv():
     def __init__(self):
@@ -12,12 +15,20 @@ class SortEnv():
         if hasattr(self, "renderer"):
             self.renderer.close()
         generate_scene(seed)
+        self.terminated = False
+        self.truncated = False
+        self.success_streak = 0
+        self.episode_steps = 0
+        self.ever_lifted = False
+        self.possible_drop = False
+        with open("sim/generated_scene.json", "r") as file:
+            scene_info = json.load(file)
+        self.defect_type = scene_info["defect_type"]
         model_path = "/home/ritik/so101-inspection-sim/sim/generated_scene.xml"
         self.model = mujoco.MjModel.from_xml_path(model_path)  
         self.data = mujoco.MjData(self.model)
         for i in range(100):
             mujoco.mj_step(self.model,self.data)
-    
         joint_positions = self.data.qpos[:6].copy()
         self.renderer = mujoco.Renderer(self.model, height=128, width=128)
         self.renderer.update_scene(self.data, camera = "top")
@@ -35,6 +46,19 @@ class SortEnv():
         self.data.ctrl[:] = action
         for i in range(7):
             mujoco.mj_step(self.model, self.data)
+        on_table = 0.06 <= self.data.qpos[8] <= 0.07
+        self.possible_drop = self.ever_lifted and on_table
+        if self.data.qpos[8] > 0.10:
+            self.ever_lifted = True
+        self.episode_steps += 1
+        if self.check_success():
+            self.success_streak += 1
+        else:
+            self.success_streak = 0
+        if self.success_streak >=10:
+            self.terminated = True
+        if self.episode_steps >= 600 and self.terminated is False:
+            self.truncated = True
         joint_positions = self.data.qpos[:6].copy()
         self.renderer.update_scene(self.data, camera = "top")
         rgb_image = self.renderer.render()
@@ -44,13 +68,42 @@ class SortEnv():
         }
         return observation
 
+    def check_success(self):
+        pos = self.data.qpos[6:9]
+        x_pos = pos[0]
+        y_pos = pos[1]
+        z_pos = pos[2]
+        
+        inside_good_bin = (0.185 <= x_pos <= 0.215) and (-0.080 <= y_pos <= -0.050)
+        inside_reject_bin = (0.185 <= x_pos <= 0.215) and (0.050 <= y_pos <= 0.080)
+        gripper_open = self.data.qpos[5] > 1.5
+
+        if self.defect_type == "good":
+            correct_bin = inside_good_bin
+            wrong_bin  = inside_reject_bin
+        else:
+            correct_bin = inside_reject_bin
+            wrong_bin = inside_good_bin   
+        self.wrong_bin = wrong_bin
+        height_ok = (0.07 <= z_pos <= 0.08)
+        cube_velocity = self.data.qvel[6:9]
+        speed = np.linalg.norm(cube_velocity)
+        speed_ok = (0.01 > speed)
+        cube_ang_velocity = self.data.qvel[9:12]
+        ang_speed = np.linalg.norm(cube_ang_velocity)
+        ang_speed_ok = (0.1 > ang_speed)
+        
+        episode_success = correct_bin and height_ok and speed_ok and ang_speed_ok and gripper_open
+        return episode_success
+
+
 if __name__ == "__main__":
     env = SortEnv()
     obs = env.reset(seed=42)
-    action = [0.5, 0, 0, 0, 0, 0]
 
-    obs1 = env.step(action)
-    print("Step 1:", obs1["joint_positions"][0], env.data.time)
+    print("Defect:", env.defect_type)
+    print("Image shape:", obs["image"].shape)
 
-    obs2 = env.step(action)
-    print("Step 2:", obs2["joint_positions"][0], env.data.time)
+    obs = env.step(np.zeros(6))
+    print("Joint positions:", obs["joint_positions"])
+    print("Episode steps:", env.episode_steps)
