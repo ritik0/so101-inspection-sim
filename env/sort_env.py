@@ -101,9 +101,109 @@ if __name__ == "__main__":
     env = SortEnv()
     obs = env.reset(seed=42)
 
+    site_id = mujoco.mj_name2id(env.model, mujoco.mjtObj.mjOBJ_SITE, "gripperframe")
+    print("Site ID:", site_id)
+    print("World position:", env.data.site_xpos[site_id])
+
+    print("Before:", env.data.site_xpos[site_id].copy())
+    env.step([0.5, 0, 0, 0, 0, 0])
+    print("After:", env.data.site_xpos[site_id])
+
     print("Defect:", env.defect_type)
     print("Image shape:", obs["image"].shape)
 
     obs = env.step(np.zeros(6))
     print("Joint positions:", obs["joint_positions"])
     print("Episode steps:", env.episode_steps)
+    print("Position coordinates:", env.model.nq)
+    print("Velocity DOFs:", env.model.nv)
+    jacp = np.zeros((3, env.model.nv))
+    mujoco.mj_jacSite(env.model, env.data, jacp, None, site_id)
+    print(jacp.shape)
+    print(jacp[:, :5])
+    p_gripper = env.data.site_xpos[site_id]
+    p_target = env.data.qpos[6:9].copy()
+    p_target[2] = p_target[2] + 0.05
+    e = p_target - p_gripper
+    distance = np.linalg.norm(e)
+    max_step = 0.01
+    s = min(1, max_step / max(distance, 1e-12))
+    e_step = e * s
+    J = jacp[:, :5]
+    damping = 0.05
+    A = J @ J.T + ((damping ** 2) * np.eye(3))
+    y = np.linalg.solve(A, e_step)
+    delta_q = J.T @ y
+    q_target = env.data.qpos[:5] + delta_q
+    print(q_target)
+    print(env.model.jnt_range[:5])
+    print(env.model.jnt_range[0, 0])
+    for i in range(5):
+        if (env.model.jnt_range[i, 0]) <= q_target[i] <= (env.model.jnt_range[i, 1]):
+            print("within limits")
+        else:
+            print("outside limits")
+
+    action = env.data.ctrl.copy()
+    print(action)
+    action[:5] = q_target
+    print(action)
+
+    before = env.data.site_xpos[site_id].copy()
+    distance_before = np.linalg.norm(p_target - before)
+
+    env.step(action)
+
+    after = env.data.site_xpos[site_id].copy()
+    distance_after = np.linalg.norm(p_target - after)
+
+    print("Gripper moved:", np.linalg.norm(after - before))
+    print("Distance before:", distance_before)
+    print("Distance after:", distance_after)
+    print("Requested movement", e_step)
+    print("Actual movement", after - before)
+
+    e = p_target - after
+    mujoco.mj_jacSite(env.model, env.data, jacp, None, site_id)
+    print("Updated error:", e)
+    print("Updated Jacobian:", jacp[:, :5])
+
+    distance = np.linalg.norm(e)
+    s = min(1, max_step / max(distance, 1e-12))
+    e_step = e * s
+    A = J @ J.T + ((damping ** 2) * np.eye(3))
+    y = np.linalg.solve(A, e_step)
+    delta_q = J.T @ y
+    q_target = env.data.qpos[:5] + delta_q
+    action[:5] = q_target
+    env.step(action)
+    distance = np.linalg.norm(p_target - env.data.site_xpos[site_id])
+    print("Final distance to target:", distance)
+
+    tolerance = 0.005
+    if distance < tolerance:
+        print("Target reached!")
+    else:
+        print("Target not reached.")
+
+    for i in range(100):
+        e = p_target - env.data.site_xpos[site_id]
+        distance = np.linalg.norm(e)
+
+        if distance < tolerance:
+            print("Target reached! at step", i)
+            break
+        s = min(1, max_step / max(distance, 1e-12))
+        e_step = e * s
+        mujoco.mj_jacSite(env.model, env.data, jacp, None, site_id)
+        J = jacp[:, :5]
+        A = J @ J.T + ((damping ** 2) * np.eye(3))
+        y = np.linalg.solve(A, e_step)
+        delta_q = J.T @ y
+        q_target = env.data.qpos[:5] + delta_q
+        np.clip(q_target, env.model.jnt_range[:5, 0], env.model.jnt_range[:5, 1], out=q_target)
+        action[:5] = q_target
+        env.step(action)
+    final_error = p_target - env.data.site_xpos[site_id]
+    print("Final error (mm):", final_error * 1000)
+    print("Final distance to target (mm):", np.linalg.norm(final_error) * 1000)
