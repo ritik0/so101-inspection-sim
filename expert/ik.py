@@ -11,7 +11,7 @@ def position_ik(env, target_position, max_step=0.01, lambda_dls=0.05, tolerance=
     upper_limits = env.model.jnt_range[:5, 1]
     
     action = env.data.ctrl[:].copy()
-    
+    iterations = 0
     for i in range(max_iterations):
         p_before = env.data.site_xpos[site_id].copy()
         pos_err = target_position - p_before
@@ -36,6 +36,14 @@ def position_ik(env, target_position, max_step=0.01, lambda_dls=0.05, tolerance=
         
         action[:5] = q_target_clipped
         env.step(action)
-        
-        p_after = env.data.site_xpos[site_id].copy()
-        print(f"Step {i+1}: Gripper moved from {p_before} to {p_after}, distance to target: {np.linalg.norm(p_after - target_position) * 1000:.2f} mm")
+        iterations += 1
+    p_after = env.data.site_xpos[site_id].copy()
+    final_error = np.linalg.norm(target_position - p_after)
+    return {"success": bool(final_error < tolerance),
+            "iterations": iterations,
+            "error": float(final_error),
+            "final_position": p_after.tolist(),}
+
+
+
+    
