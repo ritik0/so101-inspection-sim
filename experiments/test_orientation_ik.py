@@ -31,6 +31,7 @@ def orientation_ik(Env,
     joint_limit_tolerance = 0.001
     iterations = 0
     collision__detected = False
+    collision_predicted = False
     for i in range(max_iterations):
         current_position = Env.data.site_xpos[site_id].copy()
         gripper_orientation = Env.data.site_xmat[site_id].reshape(3, 3)
@@ -89,6 +90,10 @@ def orientation_ik(Env,
             print("Blocked joints:", blocked_joints)
             
         action[:5] = q_target_clipped
+        if Env.predict_gripper_cube_contact(action):
+            collision_predicted = True
+            print("Predicted collision. Action rejected.")
+            break
         Env.step(action)
         if viewer is not None:
             viewer.sync()
@@ -105,13 +110,15 @@ def orientation_ik(Env,
     d_after = gripper_orientation_after[:, 0]
     d_product_after = np.dot(d_after, d_desired)
     final_angle_error = np.arccos(np.clip(d_product_after, -1.0, 1.0))    
-    return {"success": bool(final_error < position_tolerance and final_angle_error < orientation_tolerance and not collision__detected),
+    return {"success": bool(final_error < position_tolerance and final_angle_error < orientation_tolerance and 
+                            not collision__detected and not collision_predicted),
             "iterations": iterations,
             "position_error": float(final_error),
             "orientation_error": float(final_angle_error),
             "final_position": position_after.tolist(),
             "final_direction":d_after.tolist(),
-            "collision_detected": collision__detected
+            "collision_detected": collision__detected,
+            "collision_predicted": collision_predicted
             }
 
 Env = SortEnv()

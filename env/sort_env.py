@@ -27,6 +27,7 @@ class SortEnv():
         model_path = "/home/ritik/so101-inspection-sim/sim/generated_scene.xml"
         self.model = mujoco.MjModel.from_xml_path(model_path)  
         self.data = mujoco.MjData(self.model)
+        self.prediction_data = mujoco.MjData(self.model)
         for i in range(100):
             mujoco.mj_step(self.model,self.data)
         joint_positions = self.data.qpos[:6].copy()
@@ -46,22 +47,10 @@ class SortEnv():
         self.data.ctrl[:] = action # actuator control commands
         self.gripper_cube_contact = False
         for i in range(7):
-            mujoco.mj_step(self.model, self.data) # one step 7 physics timesteps
-            for j in range(self.data.ncon):
-                contact = self.data.contact[j]
-                geom1_name = self.model.geom(contact.geom[0]).name
-                geom2_name = self.model.geom(contact.geom[1]).name
-                body1_name = self.model.body(self.model.geom_bodyid[contact.geom[0]]).name
-                body2_name = self.model.body(self.model.geom_bodyid[contact.geom[1]]).name
-                if (geom1_name == "worktable" and body2_name == "part_1") or \
-                (geom2_name == "worktable" and body1_name == "part_1"):
-                    continue
-                bodies = {body1_name, body2_name}
-                if "part_1" in bodies and bodies.intersection({"gripper", "moving_jaw_so101_v1"}):
-                    self.gripper_cube_contact = True
-                print(f"{body1_name}/{geom1_name} <-> {body2_name}/{geom2_name}, Distance: {contact.dist * 1000:.3f} mm")
-                print(contact.geom, contact.dist)
-                print(f"Contact between {geom1_name} and {geom2_name}")
+            mujoco.mj_step(self.model, self.data)
+            if self.has_gripper_cube_contact(self.data):
+                self.gripper_cube_contact = True
+
         on_table = 0.06 <= self.data.qpos[8] <= 0.07
         self.possible_drop = self.ever_lifted and on_table
         if self.data.qpos[8] > 0.10:
@@ -111,3 +100,28 @@ class SortEnv():
         
         episode_success = correct_bin and height_ok and speed_ok and ang_speed_ok and gripper_open
         return episode_success
+
+    def has_gripper_cube_contact(self, data):
+        for j in range(data.ncon):
+            contact = data.contact[j]
+            geom1_name = self.model.geom(contact.geom[0]).name
+            geom2_name = self.model.geom(contact.geom[1]).name
+            body1_name = self.model.body(self.model.geom_bodyid[contact.geom[0]]).name
+            body2_name = self.model.body(self.model.geom_bodyid[contact.geom[1]]).name
+            if (geom1_name == "worktable" and body2_name == "part_1") or \
+                (geom2_name == "worktable" and body1_name == "part_1"):
+                    continue
+            bodies = {body1_name, body2_name}
+            if "part_1" in bodies and bodies.intersection({"gripper", "moving_jaw_so101_v1"}):
+                    return True
+        return False
+
+    def predict_gripper_cube_contact(self, action):
+        mujoco.mj_copyData(self.prediction_data, self.model, self.data)
+        self.prediction_data.ctrl[:] = action
+        for i in range(7):
+            mujoco.mj_step(self.model, self.prediction_data)
+            if self.has_gripper_cube_contact(self.prediction_data):
+                return True
+        return False
+                
