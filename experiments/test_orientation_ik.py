@@ -12,7 +12,8 @@ def orientation_ik(Env,
                    position_tolerance = 0.005,
                    orientation_tolerance = np.radians(5), 
                    max_iterations = 100, 
-                   orientation_weight = 0.1):
+                   orientation_weight = 0.1,
+                   viewer=None):
     
     site_id = mujoco.mj_name2id(Env.model, mujoco.mjtObj.mjOBJ_SITE, "gripperframe")
 
@@ -29,6 +30,7 @@ def orientation_ik(Env,
     upper_limits = Env.model.jnt_range[:5, 1]
     joint_limit_tolerance = 0.001
     iterations = 0
+    collision__detected = False
     for i in range(max_iterations):
         current_position = Env.data.site_xpos[site_id].copy()
         gripper_orientation = Env.data.site_xmat[site_id].reshape(3, 3)
@@ -88,7 +90,14 @@ def orientation_ik(Env,
             
         action[:5] = q_target_clipped
         Env.step(action)
+        if viewer is not None:
+            viewer.sync()
+            time.sleep(0.05)
         iterations += 1
+        if Env.gripper_cube_contact:
+            collision__detected = True
+            print("Collision detected between gripper and cube.")
+            break
 
     position_after = Env.data.site_xpos[site_id].copy()
     final_error = np.linalg.norm(target_position - position_after)
@@ -96,36 +105,60 @@ def orientation_ik(Env,
     d_after = gripper_orientation_after[:, 0]
     d_product_after = np.dot(d_after, d_desired)
     final_angle_error = np.arccos(np.clip(d_product_after, -1.0, 1.0))    
-    return {"success": bool(final_error < position_tolerance and final_angle_error < orientation_tolerance),
+    return {"success": bool(final_error < position_tolerance and final_angle_error < orientation_tolerance and not collision__detected),
             "iterations": iterations,
             "position_error": float(final_error),
             "orientation_error": float(final_angle_error),
             "final_position": position_after.tolist(),
             "final_direction":d_after.tolist(),
+            "collision_detected": collision__detected
             }
 
 Env = SortEnv()
-Env.reset(seed=42)
-action = Env.data.ctrl[:].copy()
-action[5] = 0.3
-for i in range(30):
-    Env.step(action)
-print("Actual gripper angle:", Env.data.qpos[5])
-print("Commanded gripper angle:", Env.data.ctrl[5])
-p_cube = Env.data.qpos[6:9]
-p_cube_initial = p_cube.copy()
-target_position = p_cube.copy()
-target_position[2] += 0.025
-target_direction = np.array([0, 0, -1])
-result = orientation_ik(Env=Env, target_position=target_position, target_direction=target_direction)
-print("Final joint positions:", Env.data.qpos[:5])
-print("Joint limits:", Env.model.jnt_range[:5])
-for key, value in result.items():
-    print(f"{key}: {value}")
-print("Initial cube position:", p_cube_initial)
-print("Final cube position:", Env.data.qpos[6:9])
-
+Env.reset(seed=1)
 with mujoco.viewer.launch_passive(Env.model, Env.data) as viewer:
-    while viewer.is_running():
+    
+    action = Env.data.ctrl[:].copy()
+    action[5] = 0.5
+    for i in range(30):
+        Env.step(action)
         viewer.sync()
-        time.sleep(0.02)
+        time.sleep(0.05)
+    print("Actual gripper angle:", Env.data.qpos[5])
+    print("Commanded gripper angle:", Env.data.ctrl[5])
+    p_cube = Env.data.qpos[6:9]
+    p_cube_initial = p_cube.copy()
+    target_position = p_cube.copy()
+    target_position[2] += 0.025
+    target_direction = np.array([0, 0, -1])
+    result = orientation_ik(Env=Env, target_position=target_position, target_direction=target_direction, viewer=viewer)
+    if result["success"]:
+        grasp_position = target_position.copy()
+        grasp_position[2] -= 0.01
+        grasp_result = orientation_ik(Env=Env, target_position=grasp_position, target_direction=target_direction, viewer=viewer)
+        for key, value in grasp_result.items():
+            print(f"{key}: {value}")
+        if grasp_result["success"]:
+            p_cube_before_grasp = Env.data.qpos[6:9].copy()
+            close_action = Env.data.ctrl[:].copy()
+            close_action[5] = -0.174533
+            for i in range(30):
+                viewer.sync()
+                time.sleep(0.05)
+                Env.step(close_action)
+            print("Actual gripper angle:", Env.data.qpos[5])
+            print("Commanded gripper angle:", Env.data.ctrl[5])
+            print("Cube before grasp:", p_cube_before_grasp)
+            print("Cube after grasp:", Env.data.qpos[6:9])
+            time.sleep(3)
+
+    print("Final joint positions:", Env.data.qpos[:5])
+    print("Joint limits:", Env.model.jnt_range[:5])
+    for key, value in result.items():
+        print(f"{key}: {value}")
+    print("Initial cube position:", p_cube_initial)
+    print("Final cube position:", Env.data.qpos[6:9])
+
+    while viewer.is_running():
+            viewer.sync()
+            time.sleep(0.05)
