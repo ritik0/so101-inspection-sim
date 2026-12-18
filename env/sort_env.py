@@ -4,12 +4,11 @@ from sim.scene import generate_scene
 import numpy as np
 import json
 import matplotlib.pyplot as plt
+from pathlib import Path
 
 class SortEnv():
     def __init__(self):
-        model_path = "/home/ritik/so101-inspection-sim/sim/generated_scene.xml"
-        self.model = mujoco.MjModel.from_xml_path(model_path)   
-        self.data = mujoco.MjData(self.model)
+        self.project_root = Path(__file__).resolve().parent.parent
         
     def reset(self, seed):
         if hasattr(self, "renderer"):
@@ -21,10 +20,10 @@ class SortEnv():
         self.episode_steps = 0
         self.ever_lifted = False
         self.possible_drop = False
-        with open("sim/generated_scene.json", "r") as file:
+        with open(self.project_root / "sim" / "generated_scene.json", "r") as file:
             scene_info = json.load(file)
         self.defect_type = scene_info["defect_type"]
-        model_path = "/home/ritik/so101-inspection-sim/sim/generated_scene.xml"
+        model_path = str(self.project_root / "sim" / "generated_scene.xml")
         self.model = mujoco.MjModel.from_xml_path(model_path)  
         self.data = mujoco.MjData(self.model)
         self.prediction_data = mujoco.MjData(self.model)
