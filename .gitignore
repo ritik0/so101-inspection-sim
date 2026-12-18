@@ -2,3 +2,22 @@
 __pycache__/
 sim/*.npy
 sim/generated_scene.xml
+sim/generated_scene.json
+
+# Python caches
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local configuration
+.env
+.env.*
+.vscode/
+
+# Generated camera output
+sim/top_rgb.png
+sim/top_depth.png
+
+#Logs
+*.log
