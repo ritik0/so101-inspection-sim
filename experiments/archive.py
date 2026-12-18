@@ -4,11 +4,14 @@ from sim.scene import generate_scene
 import numpy as np
 import json
 import matplotlib.pyplot as plt
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 class SortEnv():
     def __init__(self):
-        model_path = "/home/ritik/so101-inspection-sim/sim/generated_scene.xml"
-        self.model = mujoco.MjModel.from_xml_path(model_path)   
+        model_path = PROJECT_ROOT / "sim" / "generated_scene.xml"
+        self.model = mujoco.MjModel.from_xml_path(str(model_path))
         self.data = mujoco.MjData(self.model)
         
     def reset(self, seed):
@@ -21,11 +24,11 @@ class SortEnv():
         self.episode_steps = 0
         self.ever_lifted = False
         self.possible_drop = False
-        with open("sim/generated_scene.json", "r") as file:
+        with (PROJECT_ROOT / "sim" / "generated_scene.json").open("r") as file:
             scene_info = json.load(file)
         self.defect_type = scene_info["defect_type"]
-        model_path = "/home/ritik/so101-inspection-sim/sim/generated_scene.xml"
-        self.model = mujoco.MjModel.from_xml_path(model_path)  
+        model_path = PROJECT_ROOT / "sim" / "generated_scene.xml"
+        self.model = mujoco.MjModel.from_xml_path(str(model_path))
         self.data = mujoco.MjData(self.model)
         for i in range(100):
             mujoco.mj_step(self.model,self.data)

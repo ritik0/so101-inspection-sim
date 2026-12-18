@@ -1,7 +1,9 @@
 import mujoco
 import mujoco.viewer
-model_path = "/home/ritik/so101-inspection-sim/sim/generated_scene.xml"
-model = mujoco.MjModel.from_xml_path(model_path)
+from pathlib import Path
+
+model_path = Path(__file__).resolve().parent / "generated_scene.xml"
+model = mujoco.MjModel.from_xml_path(str(model_path))
 
 data = mujoco.MjData(model)
 with mujoco.viewer.launch_passive(model, data) as viewer:

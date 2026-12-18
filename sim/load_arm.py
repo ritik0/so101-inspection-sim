@@ -1,10 +1,11 @@
 import mujoco
 import time
 import mujoco.viewer
+from pathlib import Path
 
-model_path = "/home/ritik/mujoco_menagerie/robotstudio_so101/scene.xml"
+model_path = Path(__file__).resolve().parents[2] / "mujoco_menagerie" / "robotstudio_so101" / "scene.xml"
 
-model = mujoco.MjModel.from_xml_path(model_path)
+model = mujoco.MjModel.from_xml_path(str(model_path))
 print (f"Number of Joints are {model.njnt}")
 print (f"Number of Actuators are {model.nu}")
 

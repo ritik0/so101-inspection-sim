@@ -1,7 +1,8 @@
 import mujoco
+from pathlib import Path
 
-model_path = "/home/ritik/so101-inspection-sim/sim/inspection_scene.xml"
-model = mujoco.MjModel.from_xml_path(model_path)
+model_path = Path(__file__).resolve().parent / "inspection_scene.xml"
+model = mujoco.MjModel.from_xml_path(str(model_path))
 
 data = mujoco.MjData(model)
 mujoco.mj_forward(model, data)

@@ -3,9 +3,10 @@ import math
 from pathlib import Path
 import json
 seed = 42
+SIM_DIR = Path(__file__).resolve().parent
 
 def generate_scene(seed):
-    file_path = Path("sim/inspection_template.xml")
+    file_path = SIM_DIR / "inspection_template.xml"
     template_xml = file_path.read_text()
     print("<!-- PARTS_PLACEHOLDER -->" in template_xml)
     parts_xml = ""
@@ -52,12 +53,12 @@ def generate_scene(seed):
         </body> """
         parts_xml += body_xml + "\n"
     generated_xml = template_xml.replace("<!-- PARTS_PLACEHOLDER -->", parts_xml)
-    Path("sim/generated_scene.xml").write_text(generated_xml)
+    (SIM_DIR / "generated_scene.xml").write_text(generated_xml)
     scene_info = {"defect_type" : defect_type,
                 "position" : [part_x, part_y, part_z],
                 "yaw" : part_yaw
     }
-    with open("sim/generated_scene.json", "w") as file:
+    with (SIM_DIR / "generated_scene.json").open("w") as file:
         json.dump(scene_info, file, indent=4)
 
 if __name__ == "__main__":
