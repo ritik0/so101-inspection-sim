@@ -123,4 +123,27 @@ class SortEnv():
             if self.has_gripper_cube_contact(self.prediction_data):
                 return True
         return False
-                
+
+    def is_state_valid(self, data):
+        qpos = data.qpos[:6]
+        lower_limits = self.model.jnt_range[:6, 0]
+        upper_limits = self.model.jnt_range[:6, 1]
+        if not np.all((qpos >= lower_limits) & (qpos <= upper_limits)):
+            return False
+
+        for i in range(data.ncon):
+            contact = data.contact[i]
+            geom1_name = self.model.geom(contact.geom1).name
+            geom2_name = self.model.geom(contact.geom2).name
+            body1_name = self.model.body(self.model.geom_bodyid[contact.geom1]).name
+            body2_name = self.model.body(self.model.geom_bodyid[contact.geom2]).name
+            cube_table_contact = (
+                geom1_name == "worktable" and body2_name == "part_1"
+            ) or (
+                geom2_name == "worktable" and body1_name == "part_1"
+            )
+            if cube_table_contact:
+                continue
+            return False
+
+        return True
