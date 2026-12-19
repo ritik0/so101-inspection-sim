@@ -28,8 +28,6 @@ def kinematic_orientation_ik(Env,
     lower_limits = Env.model.jnt_range[:5, 0]
     upper_limits = Env.model.jnt_range[:5, 1]
     iterations = 0
-    initial_error = np.linalg.norm(scratch_data.site_xpos[site_id] - target_position)
-    print("Initial error:", initial_error)
     for i in range(100):
         current_position = scratch_data.site_xpos[site_id].copy()
         gripper_orientation = scratch_data.site_xmat[site_id].reshape(3, 3)
@@ -38,8 +36,6 @@ def kinematic_orientation_ik(Env,
         pos_error_norm = np.linalg.norm(pos_error)
         d_product = np.dot(d_current, target_direction)
         angle_error = np.arccos(np.clip(d_product, -1.0, 1.0))
-        if i % 10 == 0:
-            print(f"Iteration {i}: {pos_error_norm * 1000:.2f} mm, {np.degrees(angle_error):.2f}°")
         if pos_error_norm < 0.005 and angle_error < orientation_tolerance:
             break
         d_cross = np.cross(d_current, target_direction)
