@@ -60,7 +60,7 @@ sim/
   eval_seeds.json          Seed data
 requirements.txt           Python package requirements
 scene.png                  Example project scene
-```
+
 
 ## Requirements and installation
 
