@@ -3,6 +3,8 @@ from env.sort_env import SortEnv
 from expert.kinematic_ik import kinematic_orientation_ik
 import mujoco
 from expert.motion_planning import validate_path
+import mujoco.viewer
+import time
 
 Env = SortEnv()
 Env.reset(seed=42)
@@ -120,7 +122,7 @@ waypoint_data.qpos[:5] = q_waypoint
 waypoint_data.qpos[5] = 0.5
 mujoco.mj_forward(Env.model, waypoint_data)
 waypoint_valid = Env.is_state_valid(waypoint_data)
-if waypoint_valid:
+if waypoint_valid and valid_candidates:
     print("Waypoint state is valid.")
     q_goal = valid_candidates[0]["final_qpos"]
     path_1 = np.linspace(q_start, q_waypoint, num=101)
@@ -134,9 +136,36 @@ if waypoint_valid:
     direct_path = np.linspace(q_start, q_goal, num=101)
     direct_path_result = validate_path(Env, direct_path)
     print("Validation result for direct path:", direct_path_result)
+    complete_path = np.concatenate([path_1, path_2[1:]], axis=0)
+    complete_path_result = validate_path(Env, complete_path)
+    print("Validation result for complete path:", complete_path_result)
+    if complete_path_result["valid"]:
+        with mujoco.viewer.launch_passive(Env.model, Env.data) as viewer:
+            action = Env.data.ctrl.copy()
+            cube_before = Env.data.qpos[6:9].copy()
+            print("Executing complete path...")
+            for q in complete_path:
+                if not viewer.is_running():
+                    break
+                action[:5] = q
+                action[5] = 0.5
+                if Env.predict_gripper_cube_contact(action):
+                    print("Predicted contact with cube at q:", q, "Action reejected.")
+                    break
+                Env.step(action)
+                viewer.sync()
+                time.sleep(0.035)
+                tracking_error = q - Env.data.qpos[:5]
+                print("Max tracking error (degrees):", np.max(np.abs(np.degrees(tracking_error))))
+                if Env.gripper_cube_contact:
+                    print("Actual contact with cube at q:", q, "Stopping execution.")
+                    break
+            cube_after = Env.data.qpos[6:9].copy()
+            displacement = np.linalg.norm(cube_after - cube_before)
+            print("Cube displacement after execution (mm):", displacement * 1000, "mm")
+            while viewer.is_running():
+                viewer.sync()
+                time.sleep(0.05)
+
 else:
     print("Waypoint state is invalid.")
-
-complete_path = np.concatenate([path_1, path_2[1:]], axis=0)
-complete_path_result = validate_path(Env, complete_path)
-print("Validation result for complete path:", complete_path_result)
