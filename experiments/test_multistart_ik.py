@@ -2,9 +2,17 @@ import numpy as np
 from env.sort_env import SortEnv
 from expert.kinematic_ik import kinematic_orientation_ik
 import mujoco
+from expert.motion_planning import validate_path
 
 Env = SortEnv()
 Env.reset(seed=42)
+
+action = Env.data.ctrl.copy()
+action[5] = 0.5
+for i in range(30):
+    Env.step(action)
+print("Actual gripper angle:", Env.data.qpos[5])
+print("Commanded gripper angle:", Env.data.ctrl[5])
 
 p_cube = Env.data.qpos[6:9]
 p_target = p_cube.copy()
@@ -18,6 +26,7 @@ original_q = Env.data.qpos[:5].copy()
 initial_q = [0.1206004, -0.61874359, 0.75084172, 0.58642139, -0.00815594]
 random_configurations = []
 results = []
+valid_candidates = []
 rng = np.random.default_rng(seed=42)
 for i in range(18):
     random_q = rng.uniform(lower_limits, upper_limits)
@@ -42,6 +51,8 @@ for candidate_index, r in enumerate(successful_attempts, start=1):
     scratch_data.qpos[5] = 0.5
     mujoco.mj_forward(Env.model, scratch_data)
     valid = Env.is_state_valid(scratch_data)
+    if valid:
+        valid_candidates.append(r)
     print(f"Candidate {candidate_index} | Valid state: {valid}")
     print("Number of contacts:", scratch_data.ncon)
     for i in range(scratch_data.ncon):
@@ -58,6 +69,7 @@ for candidate_index, r in enumerate(successful_attempts, start=1):
     print("Gripper opening angle:", scratch_data.qpos[5], "Collision with cube:", collision)
     print("Position error:", r["position_error"], "Orientation error:", r["angle_error"])
 print("Home state valid:", Env.is_state_valid(Env.data))
+print("Valid candidates:", len(valid_candidates))
 
 invalid_state = mujoco.MjData(Env.model)
 mujoco.mj_copyData(invalid_state, Env.model, Env.data)
@@ -83,3 +95,48 @@ for i in range(len(random_configurations)):
 print("Total sampled states:", len(random_configurations))
 print("Valid states:", valid_count)
 print("Invalid states:", invalid_count)
+
+q_start = Env.data.qpos[:5].copy()
+valid_path_count = 0
+for candidate_index, r in enumerate(valid_candidates, start=1):
+    q_goal = r["final_qpos"]
+    path = np.linspace(q_start, q_goal, num=101)
+    validation = validate_path(Env, path)
+    path_valid = validation["valid"]
+    failed_at = validation["failed_at"]
+    if path_valid:
+        valid_path_count += 1
+    failed_at_text = f"{failed_at}/{len(path)}" if failed_at is not None else "None"
+    print(
+        f"Candidate {candidate_index} | Path valid: {path_valid} | "
+        f"Failed at: {failed_at_text}"
+    )
+print(f"Valid paths: {valid_path_count}/{len(valid_candidates)}")
+
+q_waypoint = np.array(initial_q)
+waypoint_data = mujoco.MjData(Env.model)
+mujoco.mj_copyData(waypoint_data, Env.model, Env.data)
+waypoint_data.qpos[:5] = q_waypoint
+waypoint_data.qpos[5] = 0.5
+mujoco.mj_forward(Env.model, waypoint_data)
+waypoint_valid = Env.is_state_valid(waypoint_data)
+if waypoint_valid:
+    print("Waypoint state is valid.")
+    q_goal = valid_candidates[0]["final_qpos"]
+    path_1 = np.linspace(q_start, q_waypoint, num=101)
+    path_2 = np.linspace(q_waypoint, q_goal, num=101)
+    result_1 = validate_path(Env, path_1)
+    result_2 = validate_path(Env, path_2)
+    print("Validation result for path 1:", result_1)
+    print("Validation result for path 2:", result_2)
+    complete_path_valid = result_1["valid"] and result_2["valid"]
+    print("Complete path valid:", complete_path_valid)
+    direct_path = np.linspace(q_start, q_goal, num=101)
+    direct_path_result = validate_path(Env, direct_path)
+    print("Validation result for direct path:", direct_path_result)
+else:
+    print("Waypoint state is invalid.")
+
+complete_path = np.concatenate([path_1, path_2[1:]], axis=0)
+complete_path_result = validate_path(Env, complete_path)
+print("Validation result for complete path:", complete_path_result)
