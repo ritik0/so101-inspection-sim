@@ -124,7 +124,7 @@ class SortEnv():
                 return True
         return False
 
-    def is_state_valid(self, data):
+    def is_state_valid(self, data, allow_gripper_cube = False):
         qpos = data.qpos[:6]
         lower_limits = self.model.jnt_range[:6, 0]
         upper_limits = self.model.jnt_range[:6, 1]
@@ -137,6 +137,13 @@ class SortEnv():
             geom2_name = self.model.geom(contact.geom2).name
             body1_name = self.model.body(self.model.geom_bodyid[contact.geom1]).name
             body2_name = self.model.body(self.model.geom_bodyid[contact.geom2]).name
+            if allow_gripper_cube:
+                bodies = {body1_name, body2_name}
+                gripper_cube_contact = "part_1" in bodies and bool(bodies.intersection({"gripper", "moving_jaw_so101_v1"}))
+                if allow_gripper_cube and gripper_cube_contact:
+                    continue
+                if (geom1_name == "gripper" and body2_name == "part_1") or (geom2_name == "gripper" and body1_name == "part_1"):
+                    continue
             cube_table_contact = (
                 geom1_name == "worktable" and body2_name == "part_1"
             ) or (
@@ -145,5 +152,18 @@ class SortEnv():
             if cube_table_contact:
                 continue
             return False
-
         return True
+    
+    def get_jaw_contact(self, data):
+        fixed_jaw_contact = False
+        moving_jaw_contact = False
+        for i in range(data.ncon):
+            contact = data.contact[i]
+            body1_name = self.model.body(self.model.geom_bodyid[contact.geom[0]]).name
+            body2_name = self.model.body(self.model.geom_bodyid[contact.geom[1]]).name
+            bodies = {body1_name, body2_name}
+            if "moving_jaw_so101_v1" in bodies and "part_1" in bodies:
+                moving_jaw_contact = True
+            if "gripper" in bodies and "part_1" in bodies:
+                fixed_jaw_contact = True
+        return { "fixed_jaw_contact": fixed_jaw_contact, "moving_jaw_contact": moving_jaw_contact }

@@ -5,6 +5,7 @@ import mujoco
 from expert.motion_planning import validate_path
 import mujoco.viewer
 import time
+from expert.motion_planning import validate_dynamic_path, validate_path
 
 Env = SortEnv()
 Env.reset(seed=42)
@@ -163,6 +164,140 @@ if waypoint_valid and valid_candidates:
             cube_after = Env.data.qpos[6:9].copy()
             displacement = np.linalg.norm(cube_after - cube_before)
             print("Cube displacement after execution (mm):", displacement * 1000, "mm")
+            site_id = mujoco.mj_name2id(Env.model, mujoco.mjtObj.mjOBJ_SITE, "gripperframe")
+            print("Actual gripper site position:", Env.data.site_xpos[site_id])
+            print("Actual cube center position:", Env.data.qpos[6:9])
+            print("Vertical distance between gripper and cube:", Env.data.qpos[6:9][2] - Env.data.site_xpos[site_id][2])
+            for i in range(Env.model.ngeom):
+                geom_name = mujoco.mj_id2name(Env.model, mujoco.mjtObj.mjOBJ_GEOM, i) or ""
+                body_name = Env.model.body(Env.model.geom_bodyid[i]).name
+                print(f"Geom {i}: {body_name}/{geom_name} | Position: {Env.data.geom_xpos[i]} | Size: {Env.model.geom_size[i]}")
+            cube_rotation = Env.data.geom_xmat[62].reshape(3, 3)
+            cube_yaw = np.arctan2(cube_rotation[1, 0], cube_rotation[0, 0])
+            print("Cube yaw angle (degrees):", np.degrees(cube_yaw))
+
+            fixed_tip = Env.data.geom_xpos[39]
+            moving_tip = Env.data.geom_xpos[57]
+            vector_tip_fixed_to_moving = moving_tip - fixed_tip
+            distance_tip_to_tip = np.linalg.norm(vector_tip_fixed_to_moving[:2])
+            print("Distance between gripper tips (mm):", distance_tip_to_tip * 1000)
+            angle_in_horizontal_plane = np.arctan2(vector_tip_fixed_to_moving[1], vector_tip_fixed_to_moving[0])
+            print("Angle between gripper tips in horizontal plane (degrees):", np.degrees(angle_in_horizontal_plane))
+            difference = np.degrees(angle_in_horizontal_plane - cube_yaw)
+            alignment_error = abs((difference + 45) % 90 - 45)
+            print("Alignment error between gripper and cube (degrees):", alignment_error)
+
+            grasp_target = Env.data.site_xpos[site_id].copy()
+            grasp_target[2] -= 0.015
+
+            grasp_result = kinematic_orientation_ik(Env, grasp_target, d_desired, Env.data.qpos[:5].copy())
+            print("Grasp IK success:", grasp_result["success"])
+            print("Position error (mm):", grasp_result["position_error"] * 1000)
+            print("Orientation error (degrees):", np.degrees(grasp_result["angle_error"]))
+
+            grasp_data = grasp_result["scratch_data"]
+            print("grasp state valid:", Env.is_state_valid(grasp_data))
+            print("Grasp_data for fixed tip:", grasp_data.geom_xpos[39])
+            print("Grasp_data for moving tip:", grasp_data.geom_xpos[57])
+
+            if grasp_result["success"] and Env.is_state_valid(grasp_data):
+                q_descent_start = Env.data.qpos[:5].copy()
+                q_descent_goal = grasp_result["final_qpos"]
+                descent_path = np.linspace(q_descent_start, q_descent_goal, num=51)
+                descent_validation = validate_path(Env, descent_path)
+                print("Descent validation:", descent_validation)
+                if descent_validation["valid"]:
+                    print("Executing grasp descent...")
+                    descent_completed = False
+                    for q in descent_path:
+                        if not viewer.is_running():
+                            break
+                        action[:5] = q
+                        action[5] = 0.5
+                        if Env.predict_gripper_cube_contact(action):
+                            print("Predicted contact with cube at q:", q, "Action rejected.")
+                            break
+                        Env.step(action)
+                        viewer.sync()
+                        time.sleep(0.035)
+                        tracking_error = q - Env.data.qpos[:5]
+                        print("Max tracking error (degrees):", np.max(np.abs(np.degrees(tracking_error))))
+                        if Env.gripper_cube_contact:
+                            print("Actual contact with cube at q:", q, "Stopping execution.")
+                            break
+                        print("cube displacement after grasp descent (mm):", np.linalg.norm(Env.data.qpos[6:9] - cube_after) * 1000, "mm")
+                    else:
+                        descent_completed = True
+                        print("Grasp descent completed successfully.")
+                    if descent_completed and viewer.is_running():
+                        print("Closing gripper...")
+                        close_action = Env.data.ctrl.copy()
+                        close_action[:5] = q_descent_goal
+                        closing_angle = np.linspace(0.5, -0.174533, num=51)
+                        cube_before_closing = Env.data.qpos[6:9].copy()
+                        bilateral_contact_reached = False
+                        for angle in closing_angle:
+                            if not viewer.is_running():
+                                break
+                            close_action[5] = angle
+                            Env.step(close_action)
+                            viewer.sync()
+                            time.sleep(0.035)
+                            if not Env.is_state_valid(Env.data, allow_gripper_cube=True):
+                                print("State became invalid during gripper closing at angle:", angle)
+                                break
+                            contacts = Env.get_jaw_contact(Env.data)
+                            if contacts["fixed_jaw_contact"] and contacts["moving_jaw_contact"]:
+                                print("Both jaws are in contact with the cube.")
+                                print(contacts)
+                                print ("Commanded angle:", close_action[5], 
+                                       "Actual angle:", Env.data.qpos[5])
+                                bilateral_contact_reached = True
+                                break
+                        if bilateral_contact_reached and viewer.is_running():
+                            hold_completed = False
+                            print("Holding stationary for 20 environment steps...")
+                            for _ in range(20):
+                                if not viewer.is_running():
+                                    break
+                                Env.step(close_action)
+                                viewer.sync()
+                                time.sleep(0.035)
+                                if not Env.is_state_valid(Env.data, allow_gripper_cube=True):
+                                    print("State became invalid during bilateral-contact hold.")
+                                    break
+                            else:
+                                hold_completed = True
+                                contacts = Env.get_jaw_contact(Env.data)
+                            if hold_completed and all(contacts.values()) and viewer.is_running():
+                                print("Jaw contacts after stationary hold:", contacts)
+                                cube_before_lift = Env.data.qpos[6:9].copy()
+
+                                lift_target = Env.data.site_xpos[site_id].copy()
+                                lift_target[2] += 0.020
+                                lift_result = kinematic_orientation_ik(Env, lift_target, d_desired, Env.data.qpos[:5].copy())
+                                print("Lift IK success:", lift_result["success"])
+                                print("Position error (mm):", lift_result["position_error"] * 1000)
+                                print("Orientation error (degrees):", np.degrees(lift_result["angle_error"]))
+                                if lift_result["success"]:
+                                    lift_path = np.linspace(
+                                        Env.data.qpos[:5].copy(),
+                                        lift_result["final_qpos"],
+                                        num=51,
+                                    )
+                                    lift_validation = validate_dynamic_path(
+                                        Env,
+                                        lift_path,
+                                        gripper_command=close_action[5],
+                                        allow_gripper_cube=True,
+                                    )
+                                    print("Lift path validation:", lift_validation)
+                                    print(
+                                        "Predicted cube height gain (mm):",
+                                        lift_validation["cube_height_gain"] * 1000,
+                                    )
+                            
+                        print("Cube displacement after gripper closing (mm):", np.linalg.norm(Env.data.qpos[6:9] - cube_before_closing) * 1000, "mm")
             while viewer.is_running():
                 viewer.sync()
                 time.sleep(0.05)
