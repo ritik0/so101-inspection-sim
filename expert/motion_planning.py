@@ -37,24 +37,77 @@ def validate_path(Env, path, gripper_angle=0.5):
             "total_states": len(path) 
             }
 
-def validate_dynamic_path(Env, path, gripper_command, allow_gripper_cube=False):
+def validate_dynamic_path(Env, path, gripping_command, allow_gripper_cube=False):
     scratch_data = mujoco.MjData(Env.model)
     mujoco.mj_copyData(scratch_data, Env.model, Env.data)
     initial_cube_position = scratch_data.qpos[6:9].copy()
-    scratch_data.ctrl[5] = gripper_command
+    site_id = mujoco.mj_name2id(Env.model, mujoco.mjtObj.mjOBJ_SITE, "gripperframe")
+    initial_gripper_height = scratch_data.site_xpos[site_id][2]
+    for contact_id, contact in enumerate(scratch_data.contact[:scratch_data.ncon]):
+        body1_name = Env.model.body(
+            Env.model.geom_bodyid[contact.geom1]
+        ).name
+        body2_name = Env.model.body(
+            Env.model.geom_bodyid[contact.geom2]
+        ).name
+        wrench = np.zeros(6)
+        mujoco.mj_contactForce(
+            Env.model, scratch_data, contact_id, wrench
+        )
+        print(
+            f"Initial contact: {body1_name} <-> {body2_name} | "
+            f"Normal force: {wrench[0]:.6f} N"
+        )
+    scratch_data.ctrl[5] = gripping_command
     failed_at = None
     for i, q in enumerate(path):
         scratch_data.ctrl[:5] = q
-        for _ in range(7):
+        for substep in range(7):
             mujoco.mj_step(Env.model, scratch_data)
             if not Env.is_state_valid(scratch_data, allow_gripper_cube=allow_gripper_cube):
                 failed_at = i + 1
+                print(f"Invalid state at waypoint {failed_at}, substep {substep + 1}")
+                current_robot_position = scratch_data.qpos[:6].copy()
+                lower_limit = Env.model.jnt_range[:6, 0]
+                upper_limit = Env.model.jnt_range[:6, 1]
+                for j in range(6):
+                    if current_robot_position[j] < lower_limit[j]:
+                        print(f"Joint {j} below lower limit: {current_robot_position[j]} < {lower_limit[j]}")
+                    elif current_robot_position[j] > upper_limit[j]:
+                        print(f"Joint {j} above upper limit: {current_robot_position[j]} > {upper_limit[j]}")
+                print("Number of contacts:", scratch_data.ncon)
+                for j in range(scratch_data.ncon):
+                    contact = scratch_data.contact[j]
+                    geom1_name = mujoco.mj_id2name(
+                        Env.model, mujoco.mjtObj.mjOBJ_GEOM, contact.geom1
+                    ) or ""
+                    geom2_name = mujoco.mj_id2name(
+                        Env.model, mujoco.mjtObj.mjOBJ_GEOM, contact.geom2
+                    ) or ""
+                    body1_name = Env.model.body(
+                        Env.model.geom_bodyid[contact.geom1]
+                    ).name
+                    body2_name = Env.model.body(
+                        Env.model.geom_bodyid[contact.geom2]
+                    ).name
+                    print(
+                        f"Contact {j + 1}/{scratch_data.ncon}: "
+                        f"body1={body1_name}, body2={body2_name}, "
+                        f"geom1={geom1_name}, geom2={geom2_name}, "
+                        f"distance={contact.dist * 1000:.2f} mm"
+                    )
                 break
+        cube_gain_height = scratch_data.qpos[8] - initial_cube_position[2]
+        gripper_gain_height = scratch_data.site_xpos[site_id][2] - initial_gripper_height
+        contacts = Env.get_jaw_contact(scratch_data)
+        print(f"Waypoint {i + 1}/{len(path)}, substep {substep + 1}: cube height gain = {cube_gain_height * 1000:.4f} mm, gripper height gain = {gripper_gain_height * 1000:.4f} mm, contacts = {contacts}")
         if failed_at is not None:
             break
     cube_height_gain = scratch_data.qpos[8] - initial_cube_position[2]
+    gripper_height_gain = scratch_data.site_xpos[site_id][2] - initial_gripper_height
     return { "valid": failed_at is None,
             "cube_height_gain": cube_height_gain,
+            "gripper_height_gain": gripper_height_gain,
             "failed_at": failed_at, 
             "total_states": len(path),
             "final_contacts": Env.get_jaw_contact(scratch_data) 

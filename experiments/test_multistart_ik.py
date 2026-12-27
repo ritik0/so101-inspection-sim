@@ -285,10 +285,15 @@ if waypoint_valid and valid_candidates:
                                         lift_result["final_qpos"],
                                         num=51,
                                     )
+                                    lift_path = lift_path[:-1]
+                                    last_lift_config = lift_path[-1].copy()
+                                    repeated_last_config = np.tile(last_lift_config, (20, 1))
+                                    lift_path = np.vstack([lift_path, repeated_last_config])
+                                    gripping_command = close_action[5] - 0.02
                                     lift_validation = validate_dynamic_path(
                                         Env,
                                         lift_path,
-                                        gripper_command=close_action[5],
+                                        gripping_command,
                                         allow_gripper_cube=True,
                                     )
                                     print("Lift path validation:", lift_validation)
@@ -296,6 +301,43 @@ if waypoint_valid and valid_candidates:
                                         "Predicted cube height gain (mm):",
                                         lift_validation["cube_height_gain"] * 1000,
                                     )
+                                    if (
+                                        lift_validation["valid"]
+                                        and lift_validation["cube_height_gain"] > 0.010
+                                        and lift_validation["final_contacts"]["fixed_jaw_contact"]
+                                        and lift_validation["final_contacts"]["moving_jaw_contact"]
+                                        and viewer.is_running()
+                                    ):
+                                        print("Executing validated lift...")
+                                        lift_action = Env.data.ctrl.copy()
+                                        for q in lift_path:
+                                            if not viewer.is_running():
+                                                break
+                                            lift_action[:5] = q
+                                            lift_action[5] = gripping_command
+                                            Env.step(lift_action)
+                                            viewer.sync()
+                                            time.sleep(0.035)
+                                            state_valid = Env.is_state_valid(
+                                                Env.data, allow_gripper_cube=True
+                                            )
+                                            actual_contacts = Env.get_jaw_contact(Env.data)
+                                            actual_cube_height_gain = (
+                                                Env.data.qpos[8] - cube_before_lift[2]
+                                            )
+                                            print(
+                                                "Actual cube height gain (mm):",
+                                                actual_cube_height_gain * 1000,
+                                            )
+                                            if not state_valid:
+                                                print("Lift stopped: state became invalid.")
+                                                break
+                                            if not (
+                                                actual_contacts["fixed_jaw_contact"]
+                                                and actual_contacts["moving_jaw_contact"]
+                                            ):
+                                                print("Lift stopped: lost jaw contact.")
+                                                break
                             
                         print("Cube displacement after gripper closing (mm):", np.linalg.norm(Env.data.qpos[6:9] - cube_before_closing) * 1000, "mm")
             while viewer.is_running():
