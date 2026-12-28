@@ -441,7 +441,129 @@ if waypoint_valid and valid_candidates:
                                                         cube_after_transport = Env.data.qpos[6:9].copy()
                                                         displacement_transport = np.linalg.norm(cube_after_transport - cube_before_lift)
                                                         print("Cube displacement after transport (mm):", displacement_transport * 1000, "mm")
-
+                                                        if actual_clearance > 0.005 and viewer.is_running():
+                                                            good_bin_id = mujoco.mj_name2id(Env.model, mujoco.mjtObj.mjOBJ_GEOM, "good_bin_base")
+                                                            good_bin_world_position = Env.data.geom_xpos[good_bin_id]
+                                                            current_cube_position = Env.data.qpos[6:9].copy()
+                                                            req_xy_displacement = good_bin_world_position[:2] - current_cube_position[:2]
+                                                            print("Required XY displacement to reach good bin (mm):", req_xy_displacement * 1000)
+                                                            print("bin center position:", good_bin_world_position)
+                                                            print("cube center position:", current_cube_position)
+                                                            horizontal_target = Env.data.site_xpos[site_id].copy()
+                                                            horizontal_target[:2] += req_xy_displacement
+                                                            p_correction = np.array([-6.201, -7.143]) / 1000
+                                                            horizontal_target[:2] += p_correction
+                                                            theta_horizontal = np.radians(20)
+                                                            radial_xy = horizontal_target[:2] / np.linalg.norm(horizontal_target[:2])
+                                                            d_horizontal = np.array([np.sin(theta_horizontal) * radial_xy[0], np.sin(theta_horizontal) * radial_xy[1], -np.cos(theta_horizontal)])
+                                                            horizontal_result = kinematic_orientation_ik(
+                                                                Env,
+                                                                horizontal_target,
+                                                                d_horizontal,
+                                                                Env.data.qpos[:5].copy(),
+                                                                joint_margin=0.005,
+                                                            )
+                                                            print("Horizontal transport IK success:", horizontal_result["success"])
+                                                            print("Horizontal transport position error (mm):", horizontal_result["position_error"] * 1000)
+                                                            print("Horizontal transport orientation error (degrees):", np.degrees(horizontal_result["angle_error"]))
+                                                            print("Final joint angles for horizontal transport:", horizontal_result["final_qpos"])
+                                                            if horizontal_result["success"]:
+                                                                horizontal_path = np.linspace(
+                                                                    Env.data.qpos[:5].copy(),
+                                                                    horizontal_result["final_qpos"],
+                                                                    num=51,
+                                                                )
+                                                                repeated_last_config = np.tile(
+                                                                    horizontal_path[-1], (20, 1)
+                                                                )
+                                                                horizontal_path = np.vstack(
+                                                                    [horizontal_path, repeated_last_config]
+                                                                )
+                                                                horizontal_gripping_command = gripping_command - 0.01
+                                                                horizontal_validation = validate_dynamic_path(
+                                                                    Env,
+                                                                    horizontal_path,
+                                                                    horizontal_gripping_command,
+                                                                    allow_gripper_cube=True,
+                                                                )
+                                                                print("Horizontal path validation:", horizontal_validation)
+                                                                predicted_cube_xy_error = np.linalg.norm(
+                                                                    horizontal_validation["final_cube_position"][:2]
+                                                                    - good_bin_world_position[:2]
+                                                                )
+                                                                print(
+                                                                    "Predicted final cube XY error to bin center (mm):",
+                                                                    predicted_cube_xy_error * 1000,
+                                                                )
+                                                                horizontal_execution_enabled = True
+                                                                if not horizontal_execution_enabled:
+                                                                    print("Horizontal motion disabled; prediction only.")
+                                                                if (
+                                                                    horizontal_execution_enabled
+                                                                    and horizontal_validation["valid"]
+                                                                    and horizontal_validation["final_contacts"]["fixed_jaw_contact"]
+                                                                    and horizontal_validation["final_contacts"]["moving_jaw_contact"]
+                                                                    and horizontal_validation["min_cube_bottom_height"] >= req_clearance
+                                                                    and viewer.is_running()
+                                                                ):
+                                                                    print("Executing validated horizontal transport...")
+                                                                    for q in horizontal_path:
+                                                                        if not viewer.is_running():
+                                                                            break
+                                                                        lift_action[:5] = q
+                                                                        lift_action[5] = horizontal_gripping_command
+                                                                        Env.step(lift_action)
+                                                                        viewer.sync()
+                                                                        time.sleep(0.035)
+                                                                        actual_cube_bottom_height = (
+                                                                            Env.data.geom_xpos[62, 2]
+                                                                            - (
+                                                                                np.abs(
+                                                                                    Env.data.geom_xmat[62].reshape(3, 3)[2, :]
+                                                                                )
+                                                                                @ Env.model.geom_size[62]
+                                                                            )
+                                                                        )
+                                                                        state_valid = Env.is_state_valid(
+                                                                            Env.data, allow_gripper_cube=True
+                                                                        )
+                                                                        actual_contacts = Env.get_jaw_contact(Env.data)
+                                                                        if not state_valid:
+                                                                            print("Horizontal transport stopped: state became invalid.")
+                                                                            break
+                                                                        if not (
+                                                                            actual_contacts["fixed_jaw_contact"]
+                                                                            and actual_contacts["moving_jaw_contact"]
+                                                                        ):
+                                                                            print("Horizontal transport stopped: lost jaw contact.")
+                                                                            break
+                                                                        if actual_cube_bottom_height < req_clearance:
+                                                                            print(
+                                                                                "Horizontal transport stopped: cube bottom fell below required clearance."
+                                                                            )
+                                                                            break
+                                                                    else:
+                                                                        print("Horizontal transport completed successfully.")
+                                                                        actual_cube_position = Env.data.qpos[6:9].copy()
+                                                                        displacement_horizontal = np.linalg.norm(actual_cube_position - cube_before_lift)
+                                                                        print("Cube displacement after horizontal transport (mm):", displacement_horizontal * 1000, "mm")
+                                                                        actual_cube_bottom_height = (
+                                                                            Env.data.geom_xpos[62, 2]
+                                                                            - (
+                                                                                np.abs(
+                                                                                    Env.data.geom_xmat[62].reshape(3, 3)[2, :]
+                                                                                )
+                                                                                @ Env.model.geom_size[62]
+                                                                            )
+                                                                        )
+                                                                        actual_xy_error = np.linalg.norm(
+                                                                            actual_cube_position[:2]
+                                                                            - good_bin_world_position[:2]
+                                                                        )
+                                                                        actual_clearance = actual_cube_bottom_height - green_bin_rim_height
+                                                                        print("Actual cube position (mm):", actual_cube_position * 1000)
+                                                                        print("Actual XY error to bin center (mm):", actual_xy_error * 1000)
+                                                                        print("Actual clearance above green bin rim (mm):", actual_clearance * 1000)
                             
                         print("Cube displacement after gripper closing (mm):", np.linalg.norm(Env.data.qpos[6:9] - cube_before_closing) * 1000, "mm")
             while viewer.is_running():

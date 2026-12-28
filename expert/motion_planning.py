@@ -43,6 +43,7 @@ def validate_dynamic_path(Env, path, gripping_command, allow_gripper_cube=False)
     initial_cube_position = scratch_data.qpos[6:9].copy()
     site_id = mujoco.mj_name2id(Env.model, mujoco.mjtObj.mjOBJ_SITE, "gripperframe")
     initial_gripper_height = scratch_data.site_xpos[site_id][2]
+    min_cube_bottom_height = np.inf
     for contact_id, contact in enumerate(scratch_data.contact[:scratch_data.ncon]):
         body1_name = Env.model.body(
             Env.model.geom_bodyid[contact.geom1]
@@ -64,6 +65,8 @@ def validate_dynamic_path(Env, path, gripping_command, allow_gripper_cube=False)
         scratch_data.ctrl[:5] = q
         for substep in range(7):
             mujoco.mj_step(Env.model, scratch_data)
+            current_cube_bottom_height = scratch_data.geom_xpos[62, 2] - (np.abs(scratch_data.geom_xmat[62].reshape(3, 3)[2, :]) @ scratch_data.model.geom_size[62])
+            min_cube_bottom_height = min(min_cube_bottom_height, current_cube_bottom_height)
             if not Env.is_state_valid(scratch_data, allow_gripper_cube=allow_gripper_cube):
                 failed_at = i + 1
                 print(f"Invalid state at waypoint {failed_at}, substep {substep + 1}")
@@ -110,6 +113,9 @@ def validate_dynamic_path(Env, path, gripping_command, allow_gripper_cube=False)
     cube_vertical_half_extent = (
         np.abs(cube_geometry_rotation[2, :]) @ cube_half_dimensions
     )
+    cube_xy_half_extent = (
+        np.abs(cube_geometry_rotation[:2, :]) @ cube_half_dimensions
+    )
     cube_center_height = scratch_data.geom_xpos[62, 2]
     cube_bottom_height = cube_center_height - cube_vertical_half_extent
     return { "valid": failed_at is None,
@@ -119,4 +125,7 @@ def validate_dynamic_path(Env, path, gripping_command, allow_gripper_cube=False)
             "total_states": len(path),
             "final_contacts": Env.get_jaw_contact(scratch_data),
             "final_cube_bottom_height": cube_bottom_height,
+            "min_cube_bottom_height": min_cube_bottom_height,
+            "final_cube_position": scratch_data.qpos[6:9].copy(),
+            "final_cube_xy_half_extent": cube_xy_half_extent,
             }
