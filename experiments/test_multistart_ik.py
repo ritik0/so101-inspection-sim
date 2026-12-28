@@ -308,6 +308,7 @@ if waypoint_valid and valid_candidates:
                                         and viewer.is_running()
                                     ):
                                         print("Executing validated lift...")
+                                        lift_completed = False
                                         lift_action = Env.data.ctrl.copy()
                                         for q in lift_path:
                                             if not viewer.is_running():
@@ -337,6 +338,110 @@ if waypoint_valid and valid_candidates:
                                             ):
                                                 print("Lift stopped: lost jaw contact.")
                                                 break
+                                        else:
+                                            lift_completed = True
+                                        if lift_completed and viewer.is_running():
+                                            cube_geometry_rotation = Env.data.geom_xmat[62].reshape(3, 3)
+                                            cube_half_dimensions = Env.model.geom_size[62]
+                                            cube_vertical_half_extent = (
+                                                np.abs(cube_geometry_rotation[2, :]) @ cube_half_dimensions
+                                            )
+                                            cube_center_height = Env.data.geom_xpos[62, 2]
+                                            cube_bottom_height = cube_center_height - cube_vertical_half_extent
+                                            
+                                            print("Cube center height after lift (mm):", cube_center_height * 1000)
+                                            print("Cube bottom height after lift (mm):", cube_bottom_height * 1000)
+                                            green_bin_wall_id = mujoco.mj_name2id(
+                                                Env.model,
+                                                mujoco.mjtObj.mjOBJ_GEOM,
+                                                "good_bin_wall_x",
+                                            )
+                                            green_bin_rim_height = (
+                                                Env.data.geom_xpos[green_bin_wall_id, 2]
+                                                + Env.model.geom_size[green_bin_wall_id, 2]
+                                            )
+                                            current_clearance = cube_bottom_height - green_bin_rim_height
+                                            print("Current clearance above green bin rim (mm):", current_clearance * 1000)
+                                            req_clearance = green_bin_rim_height + 0.005                                        
+                                            print("Required clearance (mm):", req_clearance * 1000)
+                                            print("Green bin rim height (mm):", green_bin_rim_height * 1000)
+
+                                            additional_clearance = req_clearance - cube_bottom_height
+                                            transport_target = Env.data.site_xpos[site_id].copy()
+                                            transport_target[2] += additional_clearance
+                                            transport_target[2] += 0.016
+                                            theta = np.radians(15)
+                                            d_transport = np.array([np.sin(theta), 0.0, -np.cos(theta)])
+                                            kinematic_transport_result = kinematic_orientation_ik(
+                                                Env,
+                                                transport_target,
+                                                d_transport,
+                                                Env.data.qpos[:5].copy(),
+                                                joint_margin=0.005,
+                                            )
+                                            if kinematic_transport_result["success"]:
+                                                transport_path = np.linspace(
+                                                    Env.data.qpos[:5].copy(),
+                                                    kinematic_transport_result["final_qpos"],
+                                                    num=51,
+                                                )
+                                                repeated_last_config = np.tile(
+                                                    transport_path[-1], (20, 1)
+                                                )
+                                                transport_path = np.vstack(
+                                                    [transport_path, repeated_last_config]
+                                                )
+                                                gripping_command = close_action[5] - 0.02
+                                                transport_validation = validate_dynamic_path(
+                                                    Env,
+                                                    transport_path,
+                                                    gripping_command,
+                                                    allow_gripper_cube=True,
+                                                )
+                                                print("Transport path validation:", transport_validation)
+                                                print("Transport Validation:", transport_validation["final_cube_bottom_height"] * 1000)
+                                                if (
+                                                    transport_validation["valid"]
+                                                    and transport_validation["final_contacts"]["fixed_jaw_contact"]
+                                                    and transport_validation["final_contacts"]["moving_jaw_contact"]
+                                                    and transport_validation["final_cube_bottom_height"] > req_clearance
+                                                    and viewer.is_running()
+                                                ):
+                                                    print("Executing validated transport...")
+                                                    for q in transport_path:
+                                                        if not viewer.is_running():
+                                                            break
+                                                        lift_action[:5] = q
+                                                        lift_action[5] = gripping_command
+                                                        Env.step(lift_action)
+                                                        viewer.sync()
+                                                        time.sleep(0.035)
+                                                        state_valid = Env.is_state_valid(
+                                                            Env.data, allow_gripper_cube=True
+                                                        )
+                                                        actual_contacts = Env.get_jaw_contact(Env.data)
+                                                        if not state_valid:
+                                                            print("Transport stopped: state became invalid.")
+                                                            break
+                                                        if not (
+                                                            actual_contacts["fixed_jaw_contact"]
+                                                            and actual_contacts["moving_jaw_contact"]
+                                                        ):
+                                                            print("Transport stopped: lost jaw contact.")
+                                                            break
+                                                    else:
+                                                        print("Transport completed successfully.")
+                                                        actual_cube_bottom_height = Env.data.geom_xpos[62, 2] - (np.abs(Env.data.geom_xmat[62].reshape(3, 3)[2, :]) @ Env.model.geom_size[62])
+                                                        print("Predicted cube bottom height after transport (mm):", transport_validation["final_cube_bottom_height"] * 1000)
+                                                        actual_clearance = actual_cube_bottom_height - green_bin_rim_height
+                                                        print("Actual clearance above green bin rim after transport (mm):", actual_clearance * 1000)
+                                                        prediction_error = actual_cube_bottom_height - transport_validation["final_cube_bottom_height"]
+                                                        print("Difference between predicted and actual cube bottom height after transport (mm):", prediction_error * 1000)
+                                                        print("Actual cube bottom height (mm):", actual_cube_bottom_height * 1000)
+                                                        cube_after_transport = Env.data.qpos[6:9].copy()
+                                                        displacement_transport = np.linalg.norm(cube_after_transport - cube_before_lift)
+                                                        print("Cube displacement after transport (mm):", displacement_transport * 1000, "mm")
+
                             
                         print("Cube displacement after gripper closing (mm):", np.linalg.norm(Env.data.qpos[6:9] - cube_before_closing) * 1000, "mm")
             while viewer.is_running():

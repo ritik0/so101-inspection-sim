@@ -105,10 +105,18 @@ def validate_dynamic_path(Env, path, gripping_command, allow_gripper_cube=False)
             break
     cube_height_gain = scratch_data.qpos[8] - initial_cube_position[2]
     gripper_height_gain = scratch_data.site_xpos[site_id][2] - initial_gripper_height
+    cube_geometry_rotation = scratch_data.geom_xmat[62].reshape(3, 3)
+    cube_half_dimensions = scratch_data.model.geom_size[62]
+    cube_vertical_half_extent = (
+        np.abs(cube_geometry_rotation[2, :]) @ cube_half_dimensions
+    )
+    cube_center_height = scratch_data.geom_xpos[62, 2]
+    cube_bottom_height = cube_center_height - cube_vertical_half_extent
     return { "valid": failed_at is None,
             "cube_height_gain": cube_height_gain,
             "gripper_height_gain": gripper_height_gain,
             "failed_at": failed_at, 
             "total_states": len(path),
-            "final_contacts": Env.get_jaw_contact(scratch_data) 
+            "final_contacts": Env.get_jaw_contact(scratch_data),
+            "final_cube_bottom_height": cube_bottom_height,
             }
