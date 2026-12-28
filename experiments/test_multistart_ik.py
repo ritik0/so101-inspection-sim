@@ -275,7 +275,7 @@ if waypoint_valid and valid_candidates:
 
                                 lift_target = Env.data.site_xpos[site_id].copy()
                                 lift_target[2] += 0.020
-                                lift_result = kinematic_orientation_ik(Env, lift_target, d_desired, Env.data.qpos[:5].copy())
+                                lift_result = kinematic_orientation_ik(Env, lift_target, d_desired, Env.data.qpos[:5].copy(), joint_margin=0.005)
                                 print("Lift IK success:", lift_result["success"])
                                 print("Position error (mm):", lift_result["position_error"] * 1000)
                                 print("Orientation error (degrees):", np.degrees(lift_result["angle_error"]))
@@ -285,7 +285,6 @@ if waypoint_valid and valid_candidates:
                                         lift_result["final_qpos"],
                                         num=51,
                                     )
-                                    lift_path = lift_path[:-1]
                                     last_lift_config = lift_path[-1].copy()
                                     repeated_last_config = np.tile(last_lift_config, (20, 1))
                                     lift_path = np.vstack([lift_path, repeated_last_config])

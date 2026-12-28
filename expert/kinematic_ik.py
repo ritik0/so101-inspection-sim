@@ -6,7 +6,8 @@ def kinematic_orientation_ik(Env,
                              target_position,
                              target_direction,
                              initial_q,
-                             verbose=False):
+                             verbose=False,
+                             joint_margin=0.0):
     nv = Env.model.nv
     jacp = np.zeros((3, nv))
     jacr = np.zeros((3, nv))
@@ -17,17 +18,18 @@ def kinematic_orientation_ik(Env,
     lambda_dls = 0.05
     joint_limit_tolerance = 0.001
 
+    lower_limits = Env.model.jnt_range[:5, 0] + joint_margin
+    upper_limits = Env.model.jnt_range[:5, 1] - joint_margin
     scratch_data = mujoco.MjData(Env.model)
     mujoco.mj_copyData(scratch_data, Env.model, Env.data)
-    scratch_data.qpos[:5] = initial_q
+    scratch_data.qpos[:5] = np.clip(initial_q, lower_limits, upper_limits)
     mujoco.mj_forward(Env.model, scratch_data)
     site_id = mujoco.mj_name2id(Env.model, mujoco.mjtObj.mjOBJ_SITE, "gripperframe")
     direction_norm = np.linalg.norm(target_direction)
     if direction_norm == 0:
         raise ValueError("Target direction cannot be a zero vector.")
 
-    lower_limits = Env.model.jnt_range[:5, 0]
-    upper_limits = Env.model.jnt_range[:5, 1]
+
     iterations = 0
     initial_error = np.linalg.norm(scratch_data.site_xpos[site_id] - target_position)
     if verbose:
