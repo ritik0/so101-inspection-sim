@@ -7,8 +7,9 @@ import matplotlib.pyplot as plt
 from pathlib import Path
 
 class SortEnv():
-    def __init__(self):
+    def __init__(self,max_episode_steps = 600):
         self.project_root = Path(__file__).resolve().parent.parent
+        self.max_episode_steps = max_episode_steps
         
     def reset(self, seed):
         if hasattr(self, "renderer"):
@@ -59,9 +60,10 @@ class SortEnv():
             self.success_streak += 1
         else:
             self.success_streak = 0
+        print("Success streak", self.success_streak)
         if self.success_streak >=10:
             self.terminated = True
-        if self.episode_steps >= 600 and self.terminated is False:
+        if self.episode_steps >= self.max_episode_steps and self.terminated is False:
             self.truncated = True
         joint_positions = self.data.qpos[:6].copy()
         self.renderer.update_scene(self.data, camera = "top")
@@ -124,7 +126,7 @@ class SortEnv():
                 return True
         return False
 
-    def is_state_valid(self, data, allow_gripper_cube = False):
+    def is_state_valid(self, data, allow_gripper_cube = False, allowed_cube_bin = None):
         qpos = data.qpos[:6]
         lower_limits = self.model.jnt_range[:6, 0]
         upper_limits = self.model.jnt_range[:6, 1]
@@ -151,6 +153,13 @@ class SortEnv():
             )
             if cube_table_contact:
                 continue
+            if allowed_cube_bin is not None:
+                if (
+                    geom1_name.startswith(allowed_cube_bin + "_") and body2_name == "part_1"
+                ) or (
+                    geom2_name.startswith(allowed_cube_bin + "_") and body1_name == "part_1"
+                ):
+                    continue
             return False
         return True
     

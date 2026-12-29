@@ -5,9 +5,11 @@ import mujoco
 from expert.motion_planning import validate_path
 import mujoco.viewer
 import time
-from expert.motion_planning import validate_dynamic_path, validate_path
+from expert.motion_planning import validate_dynamic_path, validate_path, validate_release
 
-Env = SortEnv()
+execute_placement = False
+
+Env = SortEnv(max_episode_steps=800)
 Env.reset(seed=42)
 
 action = Env.data.ctrl.copy()
@@ -547,7 +549,7 @@ if waypoint_valid and valid_candidates:
                                                                         actual_cube_position = Env.data.qpos[6:9].copy()
                                                                         displacement_horizontal = np.linalg.norm(actual_cube_position - cube_before_lift)
                                                                         print("Cube displacement after horizontal transport (mm):", displacement_horizontal * 1000, "mm")
-                                                                        actual_cube_bottom_height = (
+                                                                        final_cube_bottom_height = (
                                                                             Env.data.geom_xpos[62, 2]
                                                                             - (
                                                                                 np.abs(
@@ -560,10 +562,174 @@ if waypoint_valid and valid_candidates:
                                                                             actual_cube_position[:2]
                                                                             - good_bin_world_position[:2]
                                                                         )
-                                                                        actual_clearance = actual_cube_bottom_height - green_bin_rim_height
+                                                                        actual_clearance = final_cube_bottom_height - green_bin_rim_height
                                                                         print("Actual cube position (mm):", actual_cube_position * 1000)
                                                                         print("Actual XY error to bin center (mm):", actual_xy_error * 1000)
                                                                         print("Actual clearance above green bin rim (mm):", actual_clearance * 1000)
+                                                                        green_bin_base_z = Env.data.geom_xpos[good_bin_id, 2]
+                                                                        green_bin_inner_floor_height = (
+                                                                            green_bin_base_z
+                                                                            + Env.model.geom_size[good_bin_id, 2]
+                                                                        )
+                                                                        cube_bottom_distance_from_inner_floor = (
+                                                                            final_cube_bottom_height
+                                                                            - green_bin_inner_floor_height
+                                                                        )
+                                                                        print(
+                                                                            "Cube bottom distance above green bin inner floor (mm):",
+                                                                            cube_bottom_distance_from_inner_floor * 1000,
+                                                                        )
+                                                                        release_commands = np.linspace(Env.data.ctrl[5], 1.65, num=51)
+                                                                        release_commands = np.concatenate(
+                                                                            [release_commands, np.repeat(release_commands[-1], 60)]
+                                                                        )
+                                                                        print("Release command count:", len(release_commands))
+                                                                        release_validation = validate_release(
+                                                                            Env,
+                                                                            release_commands,
+                                                                            allowed_cube_bin="good_bin",
+                                                                        )
+                                                                        print("Release validation:", release_validation)
+                                                                        release_final_position = release_validation["final_cube_position"]
+                                                                        release_inside_good_bin = (
+                                                                            0.185 <= release_final_position[0] <= 0.215
+                                                                            and -0.080 <= release_final_position[1] <= -0.050
+                                                                        )
+                                                                        release_inside_reject_bin = (
+                                                                            0.185 <= release_final_position[0] <= 0.215
+                                                                            and 0.050 <= release_final_position[1] <= 0.080
+                                                                        )
+                                                                        release_in_correct_bin = (
+                                                                            release_inside_good_bin
+                                                                            if Env.defect_type == "good"
+                                                                            else release_inside_reject_bin
+                                                                        )
+                                                                        release_execution_condition = (
+                                                                            release_validation["valid"]
+                                                                            and not release_validation["final_contacts"]["fixed_jaw_contact"]
+                                                                            and not release_validation["final_contacts"]["moving_jaw_contact"]
+                                                                            and release_validation["final_gripper_position"] > 1.5
+                                                                            and release_in_correct_bin
+                                                                            and 0.07 <= release_final_position[2] <= 0.08
+                                                                            and release_validation["final_cube_speed"] < 0.01
+                                                                            and release_validation["final_cube_ang_speed"] < 0.1
+                                                                        )
+                                                                        print("Release execution condition:", release_execution_condition)
+                                                                        print("Current episode steps:", Env.episode_steps)
+                                                                        print("Projected total steps:", Env.episode_steps + len(release_commands))
+
+                                                                        if (
+                                                                            release_execution_condition
+                                                                            and Env.episode_steps + len(release_commands)
+                                                                            <= Env.max_episode_steps
+                                                                            and viewer.is_running()
+                                                                            and not Env.terminated
+                                                                            and not Env.truncated
+                                                                        ):
+                                                                            release_action = Env.data.ctrl.copy()
+                                                                            for command in release_commands:
+                                                                                if not viewer.is_running():
+                                                                                    break
+                                                                                release_action[5] = command
+                                                                                Env.step(release_action)
+                                                                                viewer.sync()
+                                                                                release_state_valid = Env.is_state_valid(
+                                                                                    Env.data,
+                                                                                    allow_gripper_cube=True,
+                                                                                    allowed_cube_bin="good_bin",
+                                                                                )
+                                                                                if not release_state_valid:
+                                                                                    print("Release stopped: state became invalid.")
+                                                                                    break
+                                                                                if Env.truncated:
+                                                                                    print("Release stopped: episode truncated.")
+                                                                                    break
+                                                                                if Env.terminated:
+                                                                                    print("Release completed successfully: episode terminated.")
+                                                                                    break
+                                                                                time.sleep(0.035)
+                                                                            print("Success", Env.check_success())
+                                                                            print("Terminated", Env.terminated)
+                                                                            print("Truncated", Env.truncated)
+                                                                            print("Success streak", Env.success_streak)
+                                                                            print("Number of steps in episode:", Env.episode_steps)
+                                                                            print("Final cube position (mm):", Env.data.qpos[6:9] * 1000)
+
+                                                                        if execute_placement:
+                                                                            placement_target = Env.data.site_xpos[site_id].copy()
+                                                                            placement_target[2] -= 0.01
+                                                                            placement_result = kinematic_orientation_ik(
+                                                                                Env,
+                                                                                placement_target,
+                                                                                d_horizontal,
+                                                                                Env.data.qpos[:5].copy(),
+                                                                                joint_margin=0.005,
+                                                                            )
+                                                                            print("Placement IK success:", placement_result["success"])
+                                                                            print("Placement position error (mm):", placement_result["position_error"] * 1000)
+                                                                            print("Placement orientation error (degrees):", np.degrees(placement_result["angle_error"]))
+                                                                            if placement_result["success"]:
+                                                                                placement_path = np.linspace(
+                                                                                    Env.data.qpos[:5].copy(),
+                                                                                    placement_result["final_qpos"],
+                                                                                    num=51,
+                                                                                )
+                                                                                repeated_last_config = np.tile(
+                                                                                    placement_path[-1], (20, 1)
+                                                                                )
+                                                                                placement_path = np.vstack(
+                                                                                    [placement_path, repeated_last_config]
+                                                                                )
+                                                                                placement_gripping_command = horizontal_gripping_command
+                                                                                placement_validation = validate_dynamic_path(
+                                                                                    Env,
+                                                                                    placement_path,
+                                                                                    placement_gripping_command,
+                                                                                    allow_gripper_cube=True,
+                                                                                )
+                                                                                print("Placement path validation:", placement_validation)
+                                                                                if (
+                                                                                    placement_validation["valid"]
+                                                                                    and placement_validation["final_contacts"]["fixed_jaw_contact"]
+                                                                                    and placement_validation["final_contacts"]["moving_jaw_contact"]
+                                                                                    and viewer.is_running()
+                                                                                ):
+                                                                                    print("Executing validated placement...")
+                                                                                    for q in placement_path:
+                                                                                        if not viewer.is_running():
+                                                                                            break
+                                                                                        lift_action[:5] = q
+                                                                                        lift_action[5] = placement_gripping_command
+                                                                                        Env.step(lift_action)
+                                                                                        viewer.sync()
+                                                                                        time.sleep(0.035)
+                                                                                        state_valid = Env.is_state_valid(
+                                                                                            Env.data, allow_gripper_cube=True
+                                                                                        )
+                                                                                        actual_contacts = Env.get_jaw_contact(Env.data)
+                                                                                        if not state_valid:
+                                                                                            print("Placement stopped: state became invalid.")
+                                                                                            break
+                                                                                        if not (
+                                                                                            actual_contacts["fixed_jaw_contact"]
+                                                                                            and actual_contacts["moving_jaw_contact"]
+                                                                                        ):
+                                                                                            print("Placement stopped: lost jaw contact.")
+                                                                                            break
+                                                                                    else:
+                                                                                        print("Placement completed successfully.")
+                                                                                        final_cube_position = Env.data.qpos[6:9].copy()
+                                                                                        displacement_placement = np.linalg.norm(final_cube_position - cube_before_lift)
+                                                                                        print("Cube displacement after placement (mm):", displacement_placement * 1000, "mm")
+                                                                                        final_cube_bottom_height = (
+                                                                                            Env.data.geom_xpos[62, 2]
+                                                                                            - (
+                                                                                                np.abs(
+                                                                                                    Env.data.geom_xmat[62].reshape(3, 3)[2, :]
+                                                                                                )
+                                                                                                @ Env.model.geom_size[62]
+                                                                                            )
+                                                                                        )
                             
                         print("Cube displacement after gripper closing (mm):", np.linalg.norm(Env.data.qpos[6:9] - cube_before_closing) * 1000, "mm")
             while viewer.is_running():

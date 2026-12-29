@@ -127,5 +127,32 @@ def validate_dynamic_path(Env, path, gripping_command, allow_gripper_cube=False)
             "final_cube_bottom_height": cube_bottom_height,
             "min_cube_bottom_height": min_cube_bottom_height,
             "final_cube_position": scratch_data.qpos[6:9].copy(),
+            "final_cube_center_height": cube_center_height,
+            "final_cube_vertical_half_extent": cube_vertical_half_extent,
             "final_cube_xy_half_extent": cube_xy_half_extent,
+            }
+
+def validate_release(Env, release_commands, allowed_cube_bin=None):
+    scratch_data = mujoco.MjData(Env.model)
+    mujoco.mj_copyData(scratch_data, Env.model, Env.data)
+    failed_at = None
+    for i, release_command in enumerate(release_commands):
+        scratch_data.ctrl[5] = release_command
+        for substep in range(7):
+            mujoco.mj_step(Env.model, scratch_data)
+            if not Env.is_state_valid(scratch_data, allow_gripper_cube=True, allowed_cube_bin=allowed_cube_bin):
+                failed_at = i + 1
+                print(f"Invalid state at release command {failed_at}, substep {substep + 1}")
+                break
+        if failed_at is not None:
+            break
+    return { "valid": failed_at is None,
+            "failed_at": failed_at,
+            "total_states": len(release_commands),
+            "final_cube_position": scratch_data.qpos[6:9].copy(),
+            "final_gripper_position": scratch_data.qpos[5],
+            "final_contacts": Env.get_jaw_contact(scratch_data),
+            "final_cube_speed": np.linalg.norm(scratch_data.qvel[6:9]),
+            "final_cube_ang_speed": np.linalg.norm(scratch_data.qvel[9:12]),
+            "final_cube_bottom_height": scratch_data.geom_xpos[62, 2] - np.abs(scratch_data.geom_xmat[62].reshape(3, 3)[2, :]) @ scratch_data.model.geom_size[62],
             }
